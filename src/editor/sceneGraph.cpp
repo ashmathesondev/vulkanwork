@@ -82,7 +82,7 @@ uint32_t SceneGraph::add_light_node(const std::string& name,
 {
 	uint32_t idx =
 		add_node(name, localTransform, std::nullopt, {}, 0, parentId);
-	nodes[idx].light = light;
+	nodes[idx].entity.set<LightComponent>(light);
 	return idx;
 }
 
@@ -168,8 +168,9 @@ void SceneGraph::collect_lights(LightEnvironment& env) const
 
 	for (const auto& node : nodes)
 	{
-		if (!node.light.has_value()) continue;
-		const LightComponent& l = node.light.value();
+		const LightComponent* lp = node.entity.try_get<LightComponent>();
+		if (!lp) continue;
+		const LightComponent& l = *lp;
 
 		glm::vec3 position = glm::vec3(node.worldTransform[3]);
 		// -Z axis, normalized so node scale never skews the direction.

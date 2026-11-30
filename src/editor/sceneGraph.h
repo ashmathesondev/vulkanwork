@@ -55,11 +55,7 @@ struct SceneNode
 	std::string modelPath;				// source GLB/GLTF path
 	uint32_t meshIndexInModel = 0;		// index within that model's mesh list
 
-	// Light link
-	std::optional<LightComponent> light;
-
-	// Gaussian splat link
-	std::optional<SplatComponent> splat;
+	// LightComponent and SplatComponent live on `entity` as flecs components.
 
 	std::optional<uint32_t> parent;	 // into SceneGraph::nodes
 	std::vector<uint32_t> children;

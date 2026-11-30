@@ -745,14 +745,15 @@ void App::do_load_scene(const std::string& path)
 	bool splatLoaded = false;
 	for (auto& node : sceneGraph.nodes)
 	{
-		if (!node.splat.has_value()) continue;
+		SplatComponent* splat = node.entity.try_get_mut<SplatComponent>();
+		if (!splat) continue;
 		if (splatLoaded)
 		{
 			LOG_WARN("Only one Gaussian splat cloud is supported; '%s' ignored",
-					 node.splat->path.c_str());
+					 splat->path.c_str());
 			continue;
 		}
-		splatLoaded = upload_splat_cloud(*node.splat);
+		splatLoaded = upload_splat_cloud(*splat);
 	}
 
 	// Sync scene graph → mesh transforms and lights
@@ -845,10 +846,10 @@ void App::do_import_splat(const std::string& path)
 			 ++i)
 		{
 			auto& node = sceneGraph.nodes[i];
-			if (!node.splat.has_value()) continue;
-			node.splat.reset();
+			if (!node.entity.has<SplatComponent>()) continue;
+			node.entity.remove<SplatComponent>();
 			if (node.children.empty() && !node.meshIndex.has_value() &&
-				!node.light.has_value())
+				!node.entity.has<LightComponent>())
 			{
 				delete_node(i);
 				removed = true;
@@ -860,7 +861,7 @@ void App::do_import_splat(const std::string& path)
 	std::string name = std::filesystem::path(path).stem().string();
 	uint32_t idx = sceneGraph.add_node(name, colmap_to_y_up(), std::nullopt, {},
 									   0, std::nullopt);
-	sceneGraph.nodes[idx].splat = splat;
+	sceneGraph.nodes[idx].entity.set<SplatComponent>(splat);
 	sceneGraph.update_world_transforms();
 	selection.selectedNode = idx;
 }
@@ -870,11 +871,14 @@ void App::sync_splats()
 	if (!splatSystem_) return;
 
 	const SceneNode* active = nullptr;
+	const SplatComponent* activeSplat = nullptr;
 	for (const auto& node : sceneGraph.nodes)
 	{
-		if (node.splat.has_value() && node.splat->count > 0)
+		const auto* splat = node.entity.try_get<SplatComponent>();
+		if (splat && splat->count > 0)
 		{
 			active = &node;
+			activeSplat = splat;
 			break;
 		}
 	}
@@ -887,8 +891,7 @@ void App::sync_splats()
 	}
 
 	splatSystem_->set_transform(active->worldTransform);
-	splatSystem_->set_render_mode(active->splat->mode,
-								  active->splat->pointSize);
+	splatSystem_->set_render_mode(activeSplat->mode, activeSplat->pointSize);
 }
 
 void App::do_delete_selected()

@@ -149,9 +149,12 @@ if(NOT ANDROID)
     add_executable(scene_tests
         tests/sceneGraphTests.cpp
         src/editor/sceneGraph.cpp
+        src/editor/sceneFile.cpp
+        src/graphics/camera.cpp
     )
     target_include_directories(scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(scene_tests PRIVATE glm::glm ${FLECS_TARGET})
+    target_link_libraries(scene_tests PRIVATE
+        glm::glm Vulkan::Headers nlohmann_json::nlohmann_json ${FLECS_TARGET})
     add_test(NAME scene_tests COMMAND scene_tests)
 endif()
 

@@ -450,3 +450,13 @@ The pass ignores materials, so alpha-cutout geometry such as foliage casts solid
 | Shadow appears or vanishes as the camera moves | Caster selection changed |
 | Mirrored or misplaced shadows | Rendering and lookup do not use the same matrix |
 | Shadow left behind after something changed | A change that the dirty tracking does not detect (section 15.6) |
+
+## 16. Scene Nodes and flecs Components
+
+Each `SceneNode` owns a `flecs::entity` in `SceneGraph::world`. The entity is created in `add_node` (or by the scene loader) and destroyed by `remove_node` and `clear`, so it lives exactly as long as the node. `LightComponent` and `SplatComponent` are flecs components on that entity; check with `has<T>()`, read with `try_get<T>()`, edit in place with `try_get_mut<T>()`, add or replace with `set<T>()`, drop with `remove<T>()`.
+
+Adding or removing any component moves the entity to a different table, which invalidates every component pointer previously fetched for it. Never hold a component pointer across `set`, `remove`, `add`, or node creation and removal; fetch it again afterwards.
+
+`SceneGraph` is move-only because its entities belong to its world. `save_scene_file` takes the graph as a separate argument instead of copying it into `SceneFileData`.
+
+This is step 1 of the migration in `docs/superpowers/specs/2026-11-29-flecs-scene-nodes-design.md`. Hierarchy, transforms and the mesh link still live on `SceneNode`.

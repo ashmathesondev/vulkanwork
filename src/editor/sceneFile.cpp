@@ -224,15 +224,15 @@ bool save_scene_file(const std::string& path, const SceneFileData& data,
 			n["material"] = material_to_json(editedMaterial->second);
 		n["parent"] =
 			node.parent.has_value() ? json(node.parent.value()) : json(nullptr);
-		if (node.light.has_value()) n["light"] = light_to_json(*node.light);
-		if (node.splat.has_value())
+		if (const auto* light = node.entity.try_get<LightComponent>())
+			n["light"] = light_to_json(*light);
+		if (const auto* splat = node.entity.try_get<SplatComponent>())
 		{
 			n["splat"] = {
-				{"path", node.splat->path},
-				{"mode", node.splat->mode == SplatRenderMode::Points
-							 ? "Points"
-							 : "Gaussian"},
-				{"pointSize", node.splat->pointSize},
+				{"path", splat->path},
+				{"mode", splat->mode == SplatRenderMode::Points ? "Points"
+																: "Gaussian"},
+				{"pointSize", splat->pointSize},
 			};
 		}
 
@@ -410,7 +410,7 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 								 : SplatRenderMode::Gaussian;
 				splat.pointSize = sj.value("pointSize", 2.0f);
 				if (!splat.path.empty())
-					node.splat = splat;
+					node.entity.set<SplatComponent>(splat);
 				else
 					LOG_WARN(
 						"load_scene_file: node '%s' has a splat without a "
@@ -422,7 +422,7 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 			{
 				LightComponent light;
 				if (json_to_light(n["light"], light))
-					node.light = light;
+					node.entity.set<LightComponent>(light);
 				else
 					LOG_WARN(
 						"load_scene_file: node '%s' has unknown light type",
