@@ -140,6 +140,28 @@ void SceneGraph::remove_node(uint32_t nodeIdx)
 	for (auto& root : roots) root = compute_new_index(root);
 }
 
+SceneGraph::SceneGraph(SceneGraph&& other)
+	: world(std::move(other.world)),
+	  nodes(std::move(other.nodes)),
+	  roots(std::move(other.roots))
+{
+	other.world = flecs::world();
+	other.nodes.clear();
+	other.roots.clear();
+}
+
+SceneGraph& SceneGraph::operator=(SceneGraph&& other)
+{
+	if (this == &other) return *this;
+	world = std::move(other.world);	 // releases this graph's old world
+	nodes = std::move(other.nodes);
+	roots = std::move(other.roots);
+	other.world = flecs::world();
+	other.nodes.clear();
+	other.roots.clear();
+	return *this;
+}
+
 void SceneGraph::clear()
 {
 	for (auto& node : nodes) node.entity.destruct();

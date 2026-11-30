@@ -72,8 +72,9 @@ struct SceneGraph
 	SceneGraph() = default;
 	SceneGraph(const SceneGraph&) = delete;
 	SceneGraph& operator=(const SceneGraph&) = delete;
-	SceneGraph(SceneGraph&&) = default;
-	SceneGraph& operator=(SceneGraph&&) = default;
+	// The moved-from graph gets a fresh empty world so it stays usable.
+	SceneGraph(SceneGraph&& other);
+	SceneGraph& operator=(SceneGraph&& other);
 
 	uint32_t add_node(const std::string& name, const glm::mat4& localTransform,
 					  std::optional<uint32_t> meshIndex,

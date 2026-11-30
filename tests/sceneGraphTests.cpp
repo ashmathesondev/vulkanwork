@@ -187,6 +187,52 @@ static void scene_file_roundtrip_light_splat()
 	CHECK(!lg.nodes[1].entity.has<LightComponent>());
 }
 
+static void remove_keeps_middle_survivor()
+{
+	SceneGraph g;
+	LightComponent pl;
+	pl.type = LightType::Point;
+	uint32_t a = g.add_light_node("a", pl, glm::mat4{1.0f});
+	LightComponent sl;
+	sl.type = LightType::Spot;
+	sl.intensity = 7.0f;
+	uint32_t s = g.add_light_node("s", sl, glm::mat4{1.0f});
+	uint32_t b = add(g, "b", a);
+	SplatComponent sp;
+	sp.path = "b.ply";
+	g.nodes[b].entity.set<SplatComponent>(sp);
+	flecs::entity es = g.nodes[s].entity;
+
+	g.remove_node(a);
+
+	CHECK(g.nodes.size() == 1);
+	CHECK(g.nodes[0].name == "s");
+	CHECK(g.nodes[0].entity == es);
+	const LightComponent* got = g.nodes[0].entity.try_get<LightComponent>();
+	CHECK(got && got->type == LightType::Spot && got->intensity == 7.0f);
+	CHECK(!g.nodes[0].entity.has<SplatComponent>());
+	CHECK(g.roots.size() == 1 && g.roots[0] == 0);
+}
+
+static void moved_from_graph_is_usable()
+{
+	SceneGraph src;
+	add(src, "a");
+	SceneGraph dst = std::move(src);
+	CHECK(src.nodes.empty());
+	CHECK(src.roots.empty());
+	uint32_t n = add(src, "again");
+	CHECK(src.nodes[n].entity.is_alive());
+
+	SceneGraph other;
+	add(other, "o");
+	dst = std::move(other);
+	CHECK(other.nodes.empty());
+	add(other, "again");
+	other.clear();
+	CHECK(other.nodes.empty());
+}
+
 int main()
 {
 	entity_created_per_node();
@@ -197,6 +243,8 @@ int main()
 	collect_lights_reads_components();
 	remove_subtree_keeps_survivor_components();
 	scene_file_roundtrip_light_splat();
+	remove_keeps_middle_survivor();
+	moved_from_graph_is_usable();
 	if (g_failures == 0) std::printf("scene_tests: all passed\n");
 	return g_failures == 0 ? 0 : 1;
 }
