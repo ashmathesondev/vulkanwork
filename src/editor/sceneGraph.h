@@ -1,5 +1,7 @@
 #pragma once
 
+#include <flecs.h>
+
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <optional>
@@ -44,6 +46,7 @@ glm::mat4 make_light_transform(const glm::vec3& position,
 struct SceneNode
 {
 	std::string name;
+	flecs::entity entity;  // owned by SceneGraph::world
 	glm::mat4 localTransform{1.0f};
 	glm::mat4 worldTransform{1.0f};
 
@@ -62,10 +65,19 @@ struct SceneNode
 	std::vector<uint32_t> children;
 };
 
+// Owns a flecs world; every node has an entity in it that lives exactly as
+// long as the node. Move-only, since entities belong to this world.
 struct SceneGraph
 {
+	flecs::world world;
 	std::vector<SceneNode> nodes;
 	std::vector<uint32_t> roots;  // nodes with no parent
+
+	SceneGraph() = default;
+	SceneGraph(const SceneGraph&) = delete;
+	SceneGraph& operator=(const SceneGraph&) = delete;
+	SceneGraph(SceneGraph&&) = default;
+	SceneGraph& operator=(SceneGraph&&) = default;
 
 	uint32_t add_node(const std::string& name, const glm::mat4& localTransform,
 					  std::optional<uint32_t> meshIndex,

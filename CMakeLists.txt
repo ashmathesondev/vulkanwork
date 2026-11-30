@@ -22,6 +22,8 @@ find_package(lz4 CONFIG REQUIRED)
 find_path(TINYGLTF_INCLUDE_DIRS "tiny_gltf.h")
 find_package(imguizmo CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(flecs CONFIG REQUIRED)
+set(FLECS_TARGET $<IF:$<TARGET_EXISTS:flecs::flecs>,flecs::flecs,flecs::flecs_static>)
 
 # --- Shader compilation ------------------------------------------------------
 if(Vulkan_GLSLC_EXECUTABLE)
@@ -131,6 +133,7 @@ target_link_libraries(vulkanwork PRIVATE
     imgui::imgui
     imguizmo::imguizmo
     nlohmann_json::nlohmann_json
+    ${FLECS_TARGET}
     packfile
 )
 
@@ -138,6 +141,18 @@ if(NOT ANDROID)
     target_link_libraries(vulkanwork PRIVATE glfw assimp::assimp)
 else()
     target_link_libraries(vulkanwork PRIVATE android log)
+endif()
+
+# --- Tests -------------------------------------------------------------------
+if(NOT ANDROID)
+    enable_testing()
+    add_executable(scene_tests
+        tests/sceneGraphTests.cpp
+        src/editor/sceneGraph.cpp
+    )
+    target_include_directories(scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(scene_tests PRIVATE glm::glm ${FLECS_TARGET})
+    add_test(NAME scene_tests COMMAND scene_tests)
 endif()
 
 # --- Pack file library -------------------------------------------------------

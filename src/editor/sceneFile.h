@@ -18,5 +18,8 @@ struct SceneFileData
 	std::map<uint32_t, MaterialParams> nodeMaterials;
 };
 
-bool save_scene_file(const std::string& path, const SceneFileData& data);
+// `graph` is passed separately because SceneGraph is move-only;
+// data.sceneGraph is only used as the load target.
+bool save_scene_file(const std::string& path, const SceneFileData& data,
+					 const SceneGraph& graph);
 bool load_scene_file(const std::string& path, SceneFileData& data);

@@ -179,10 +179,11 @@ static bool json_to_material(const json& j, MaterialParams& out)
 // Save
 // =============================================================================
 
-bool save_scene_file(const std::string& path, const SceneFileData& data)
+bool save_scene_file(const std::string& path, const SceneFileData& data,
+					 const SceneGraph& graph)
 {
-	LOG_INFO("save_scene_file: writing %zu nodes to '%s'",
-			 data.sceneGraph.nodes.size(), path.c_str());
+	LOG_INFO("save_scene_file: writing %zu nodes to '%s'", graph.nodes.size(),
+			 path.c_str());
 	json root;
 	root["version"] = 2;
 	root["modelPath"] = data.modelPath;
@@ -207,7 +208,7 @@ bool save_scene_file(const std::string& path, const SceneFileData& data)
 
 	// Scene graph nodes
 	json nodesArr = json::array();
-	for (const auto& node : data.sceneGraph.nodes)
+	for (const auto& node : graph.nodes)
 	{
 		json n;
 		n["name"] = node.name;
@@ -367,13 +368,13 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 	}
 
 	// Scene graph nodes
-	data.sceneGraph.nodes.clear();
-	data.sceneGraph.roots.clear();
+	data.sceneGraph.clear();
 	if (root.contains("nodes"))
 	{
 		for (const auto& n : root["nodes"])
 		{
 			SceneNode node;
+			node.entity = data.sceneGraph.world.entity();
 			node.name = n.value("name", std::string{});
 			if (n.contains("localTransform"))
 				node.localTransform = json_to_mat4(n["localTransform"]);

@@ -57,6 +57,7 @@ uint32_t SceneGraph::add_node(const std::string& name,
 
 	SceneNode node;
 	node.name = name;
+	node.entity = world.entity();
 	node.localTransform = localTransform;
 	node.worldTransform = localTransform;
 	node.meshIndex = meshIndex;
@@ -114,6 +115,8 @@ void SceneGraph::remove_node(uint32_t nodeIdx)
 					roots.end());
 	}
 
+	for (uint32_t idx : toRemove) nodes[idx].entity.destruct();
+
 	// Erase nodes from back to front
 	for (uint32_t idx : toRemove) nodes.erase(nodes.begin() + idx);
 
@@ -139,6 +142,7 @@ void SceneGraph::remove_node(uint32_t nodeIdx)
 
 void SceneGraph::clear()
 {
+	for (auto& node : nodes) node.entity.destruct();
 	nodes.clear();
 	roots.clear();
 }

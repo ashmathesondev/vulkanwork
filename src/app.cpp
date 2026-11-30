@@ -610,7 +610,6 @@ void App::do_save_scene(const std::string& path)
 	LOG_INFO("Saving scene to: %s", path.c_str());
 	SceneFileData data;
 	data.modelPath = modelPath;
-	data.sceneGraph = sceneGraph;
 	data.camera = camera;
 	LOG_INFO(
 		"Saving camera: pos (%.3f, %.3f, %.3f) yaw %.2f pitch %.2f fov %.1f",
@@ -628,7 +627,7 @@ void App::do_save_scene(const std::string& path)
 		if (matIdx < materials.size() && materials[matIdx].edited)
 			data.nodeMaterials[i] = materials[matIdx];
 	}
-	if (save_scene_file(path, data))
+	if (save_scene_file(path, data, sceneGraph))
 	{
 		currentScenePath = path;
 		LOG_INFO("Scene saved successfully");

@@ -30,6 +30,7 @@
     "lz4",
     "tinygltf",
     "imguizmo",
-    "nlohmann-json"
+    "nlohmann-json",
+    "flecs"
   ]
 }
