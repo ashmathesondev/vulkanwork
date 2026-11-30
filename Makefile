@@ -90,16 +90,18 @@ CMAKE_FLAGS := -DCMAKE_TOOLCHAIN_FILE=$(TOOLCHAIN) \
                -DVCPKG_TARGET_TRIPLET=$(TRIPLET) \
                $(COMPILER_FLAGS)
 
-.PHONY: all build clean rebuild run package help
+.PHONY: all configure build clean rebuild run package help
 
 all: build
 
-$(BUILD_DIR)/CMakeCache.txt: CMakeLists.txt vcpkg.json
+# A failed configure can leave CMakeCache.txt behind. Always configure so retries
+# recover correctly and changes to VCPKG_ROOT or other options take effect.
+configure:
 	cmake -B $(BUILD_DIR) -S . $(GENERATOR) $(CMAKE_FLAGS) -DCMAKE_BUILD_TYPE=$(CONFIG)
 
 ifeq ($(OS),Windows_NT)
 
-build: $(BUILD_DIR)/CMakeCache.txt
+build: configure
 	@Write-Host '========================================'
 	@Write-Host ' Build Directory : $(BUILD_DIR)'
 	@Write-Host ' Generator       : $(or $(GENERATOR),default)'
@@ -119,7 +121,7 @@ run: build
 
 else
 
-build: $(BUILD_DIR)/CMakeCache.txt
+build: configure
 	@echo '========================================'
 	@echo ' Build Directory : $(BUILD_DIR)'
 	@echo ' Generator       : $(or $(GENERATOR),default)'

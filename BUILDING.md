@@ -5,18 +5,38 @@
 - [CMake](https://cmake.org/) 3.21+
 - [vcpkg](https://github.com/microsoft/vcpkg) — set the `VCPKG_ROOT` environment variable to your installation directory
 - [GNU Make](https://www.gnu.org/software/make/)
+- Git LFS for the model and texture assets. After cloning, run `git lfs pull`.
 - A C++20 compiler: MSVC or Clang on Windows, GCC or Clang on Linux
 - Windows Clang builds need [LLVM](https://llvm.org/) `clang-cl` on `PATH` and Ninja. The VS-bundled Ninja is found automatically. `VS=22`/`VS=26` Clang builds need the "C++ Clang tools for Windows" VS component instead
 - Vulkan-capable GPU and drivers
 - Linux (Ubuntu/Debian) system packages. vcpkg needs the X11 headers for GLFW, and autotools to build the X11/xcb ports from source:
 
   ```sh
-  sudo apt install build-essential pkg-config \
+  sudo apt install build-essential pkg-config git-lfs \
       libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
       autoconf autoconf-archive automake libtool
   ```
 
   Install the Vulkan SDK (or `libvulkan-dev` plus `glslc`) as well.
+
+  On Ubuntu, set the path to your actual vcpkg checkout before building:
+
+  ```sh
+  export VCPKG_ROOT="$HOME/vcpkg"
+  git lfs pull
+  make run
+  ```
+
+  The Linux manifest enables the Vulkan loader's `xcb` and `xlib` features
+  for GLFW's X11 backend (including XWayland). ImGui's Vulkan binding also
+  depends on the loader, so removing the direct loader dependency does not
+  force the build to use Ubuntu's system loader. A loader without these
+  features can report `GLFW found no Vulkan surface extensions` even when
+  the system `vulkaninfo --summary` works.
+
+  A startup error such as `DamagedHelmet.glb: Invalid magic` means the file
+  may still be a Git LFS pointer. Run `git lfs pull` and rebuild to repack
+  the downloaded textures into `assets.pak`.
 
 ## Quick Start
 

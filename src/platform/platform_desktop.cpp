@@ -8,6 +8,8 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <stdexcept>
+#include <string>
 
 #include "config.h"
 
@@ -150,6 +152,15 @@ std::vector<const char*> required_vulkan_instance_extensions()
 {
 	uint32_t count = 0;
 	const char** names = glfwGetRequiredInstanceExtensions(&count);
+
+	if (!names)
+	{
+		const char* desc = nullptr;
+		glfwGetError(&desc);
+		throw std::runtime_error(
+		  std::string("GLFW found no Vulkan surface extensions: ") +
+		  (desc ? desc : "unknown error"));
+	}
 	return {names, names + count};
 }
 
