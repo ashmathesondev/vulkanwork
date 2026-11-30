@@ -643,14 +643,15 @@ void App::do_load_scene(const std::string& path)
 	LOG_INFO("Loading scene: %s", path.c_str());
 
 	SceneFileData data;
-	if (!load_scene_file(path, data))
+	SceneGraph loaded;
+	if (!load_scene_file(path, data, loaded))
 	{
 		LOG_ERROR("load_scene_file failed for: %s", path.c_str());
 		return;
 	}
 
 	LOG_INFO("Scene file parsed. modelPath='%s', nodes=%zu",
-			 data.modelPath.c_str(), data.sceneGraph.nodes.size());
+			 data.modelPath.c_str(), loaded.nodes.size());
 
 	renderer.unload_scene();
 	renderer.load_scene_empty();  // Loads the default cube at index 0
@@ -660,7 +661,7 @@ void App::do_load_scene(const std::string& path)
 	modelOffsets["internal://cube"] = 0;
 
 	// For each node, ensure its model is loaded and its meshIndex is re-mapped
-	for (auto& node : data.sceneGraph.nodes)
+	for (auto& node : loaded.nodes)
 	{
 		if (!node.meshIndex.has_value()) continue;
 
@@ -705,7 +706,7 @@ void App::do_load_scene(const std::string& path)
 		node.meshIndex = modelOffsets[node.modelPath] + node.meshIndexInModel;
 	}
 
-	sceneGraph = std::move(data.sceneGraph);
+	sceneGraph = std::move(loaded);
 
 	// Materials come from the source models, so saved edits go on top.
 	for (const auto& [nodeIdx, params] : data.nodeMaterials)

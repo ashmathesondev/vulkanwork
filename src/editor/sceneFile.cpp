@@ -259,7 +259,8 @@ bool save_scene_file(const std::string& path, const SceneFileData& data,
 // Load
 // =============================================================================
 
-bool load_scene_file(const std::string& path, SceneFileData& data)
+bool load_scene_file(const std::string& path, SceneFileData& data,
+					 SceneGraph& graph)
 {
 	std::ifstream f(path);
 	if (!f)
@@ -368,13 +369,13 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 	}
 
 	// Scene graph nodes
-	data.sceneGraph.clear();
+	graph.clear();
 	if (root.contains("nodes"))
 	{
 		for (const auto& n : root["nodes"])
 		{
-			SceneNode node;
-			node.entity = data.sceneGraph.world.entity();
+			uint32_t nodeIdx = static_cast<uint32_t>(graph.nodes.size());
+			SceneNode& node = graph.push_node();
 			node.name = n.value("name", std::string{});
 			if (n.contains("localTransform"))
 				node.localTransform = json_to_mat4(n["localTransform"]);
@@ -390,8 +391,7 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 			{
 				MaterialParams params;
 				if (json_to_material(n["material"], params))
-					data.nodeMaterials[static_cast<uint32_t>(
-						data.sceneGraph.nodes.size())] = params;
+					data.nodeMaterials[nodeIdx] = params;
 				else
 					LOG_WARN("load_scene_file: node '%s' has a bad material",
 							 node.name.c_str());
@@ -434,16 +434,12 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 				for (const auto& c : n["children"])
 					node.children.push_back(c.get<uint32_t>());
 			}
-
-			data.sceneGraph.nodes.push_back(std::move(node));
 		}
 
 		// Rebuild roots list
-		for (uint32_t i = 0;
-			 i < static_cast<uint32_t>(data.sceneGraph.nodes.size()); ++i)
+		for (uint32_t i = 0; i < static_cast<uint32_t>(graph.nodes.size()); ++i)
 		{
-			if (!data.sceneGraph.nodes[i].parent.has_value())
-				data.sceneGraph.roots.push_back(i);
+			if (!graph.nodes[i].parent.has_value()) graph.roots.push_back(i);
 		}
 	}
 
@@ -456,9 +452,8 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 		l.type = LightType::Directional;
 		l.color = d.color;
 		l.intensity = d.intensity;
-		data.sceneGraph.add_light_node(
-			"Directional Light " + std::to_string(i), l,
-			make_light_transform(d.position, d.direction));
+		graph.add_light_node("Directional Light " + std::to_string(i), l,
+							 make_light_transform(d.position, d.direction));
 		++legacyCount;
 	}
 	for (size_t i = 0; i < data.lights.points.size(); ++i)
@@ -469,7 +464,7 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 		l.color = p.color;
 		l.intensity = p.intensity;
 		l.radius = p.radius;
-		data.sceneGraph.add_light_node(
+		graph.add_light_node(
 			"Point Light " + std::to_string(i), l,
 			make_light_transform(p.position, glm::vec3(0.0f, -1.0f, 0.0f)));
 		++legacyCount;
@@ -484,9 +479,8 @@ bool load_scene_file(const std::string& path, SceneFileData& data)
 		l.radius = sp.radius;
 		l.innerConeAngle = sp.innerConeAngle;
 		l.outerConeAngle = sp.outerConeAngle;
-		data.sceneGraph.add_light_node(
-			"Spot Light " + std::to_string(i), l,
-			make_light_transform(sp.position, sp.direction));
+		graph.add_light_node("Spot Light " + std::to_string(i), l,
+							 make_light_transform(sp.position, sp.direction));
 		++legacyCount;
 	}
 	data.lights.directionals.clear();

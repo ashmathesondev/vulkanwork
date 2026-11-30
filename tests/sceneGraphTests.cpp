@@ -170,10 +170,10 @@ static void scene_file_roundtrip_light_splat()
 	SceneFileData data;
 	CHECK(save_scene_file(path, data, g));
 	SceneFileData loaded;
-	CHECK(load_scene_file(path, loaded));
+	SceneGraph lg;
+	CHECK(load_scene_file(path, loaded, lg));
 	std::filesystem::remove(path);
 
-	const SceneGraph& lg = loaded.sceneGraph;
 	CHECK(lg.nodes.size() == 2);
 	if (lg.nodes.size() != 2) return;
 	CHECK(lg.nodes[0].name == "light" && lg.nodes[1].name == "splat");
@@ -233,6 +233,19 @@ static void moved_from_graph_is_usable()
 	CHECK(other.nodes.empty());
 }
 
+static void push_node_appends_node_with_entity()
+{
+	SceneGraph g;
+	add(g, "root");
+	SceneNode& n = g.push_node();
+	CHECK(g.nodes.size() == 2);
+	CHECK(&n == &g.nodes.back());
+	CHECK(n.entity.is_alive());
+	CHECK(n.entity != g.nodes[0].entity);
+	CHECK(!n.parent.has_value());
+	CHECK(g.roots.size() == 1);	 // caller owns parent/roots bookkeeping
+}
+
 int main()
 {
 	entity_created_per_node();
@@ -245,6 +258,7 @@ int main()
 	scene_file_roundtrip_light_splat();
 	remove_keeps_middle_survivor();
 	moved_from_graph_is_usable();
+	push_node_appends_node_with_entity();
 	if (g_failures == 0) std::printf("scene_tests: all passed\n");
 	return g_failures == 0 ? 0 : 1;
 }

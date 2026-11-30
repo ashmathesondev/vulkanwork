@@ -55,17 +55,14 @@ uint32_t SceneGraph::add_node(const std::string& name,
 {
 	uint32_t idx = static_cast<uint32_t>(nodes.size());
 
-	SceneNode node;
+	SceneNode& node = push_node();
 	node.name = name;
-	node.entity = world.entity();
 	node.localTransform = localTransform;
 	node.worldTransform = localTransform;
 	node.meshIndex = meshIndex;
 	node.modelPath = modelPath;
 	node.meshIndexInModel = meshIndexInModel;
 	node.parent = parentId;
-
-	nodes.push_back(std::move(node));
 
 	if (parentId.has_value())
 		nodes[parentId.value()].children.push_back(idx);
@@ -160,6 +157,13 @@ SceneGraph& SceneGraph::operator=(SceneGraph&& other)
 	other.nodes.clear();
 	other.roots.clear();
 	return *this;
+}
+
+SceneNode& SceneGraph::push_node()
+{
+	SceneNode& node = nodes.emplace_back();
+	node.entity = world.entity();
+	return node;
 }
 
 void SceneGraph::clear()

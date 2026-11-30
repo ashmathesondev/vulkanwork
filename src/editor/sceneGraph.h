@@ -76,6 +76,11 @@ struct SceneGraph
 	SceneGraph(SceneGraph&& other);
 	SceneGraph& operator=(SceneGraph&& other);
 
+	// Appends an empty node with a new entity. The only place node entities
+	// are created. Leaves parent/children/roots to the caller; the reference
+	// is invalidated by the next push.
+	SceneNode& push_node();
+
 	uint32_t add_node(const std::string& name, const glm::mat4& localTransform,
 					  std::optional<uint32_t> meshIndex,
 					  const std::string& modelPath, uint32_t meshIndexInModel,
