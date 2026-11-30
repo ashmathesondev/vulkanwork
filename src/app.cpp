@@ -965,14 +965,15 @@ void App::delete_node(uint32_t nodeIdx)
 void App::init_imgui()
 {
 	VkDescriptorPoolSize poolSizes[] = {
-		{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		{VK_DESCRIPTOR_TYPE_SAMPLER, 10},
+		{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
 		 10 + Renderer::MAX_TEXTURE_THUMBNAILS},
 	};
 	VkDescriptorPoolCreateInfo poolCI{
 		VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 	poolCI.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-	poolCI.maxSets = 10 + Renderer::MAX_TEXTURE_THUMBNAILS;
-	poolCI.poolSizeCount = 1;
+	poolCI.maxSets = 20 + Renderer::MAX_TEXTURE_THUMBNAILS;
+	poolCI.poolSizeCount = 2;
 	poolCI.pPoolSizes = poolSizes;
 	VK_CHECK(vkCreateDescriptorPool(renderer.vk_device(), &poolCI, nullptr,
 									&imguiPool));

@@ -5,7 +5,12 @@
     "vulkan-headers",
     {
       "name": "vulkan-loader",
-      "platform": "!android"
+      "platform": "!android & !linux"
+    },
+    {
+      "name": "vulkan-loader",
+      "features": ["xcb", "xlib"],
+      "platform": "linux"
     },
     {
       "name": "glfw3",
