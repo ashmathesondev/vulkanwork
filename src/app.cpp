@@ -610,7 +610,6 @@ void App::do_save_scene(const std::string& path)
 	LOG_INFO("Saving scene to: %s", path.c_str());
 	SceneFileData data;
 	data.modelPath = modelPath;
-	data.sceneGraph = sceneGraph;
 	data.camera = camera;
 	LOG_INFO(
 		"Saving camera: pos (%.3f, %.3f, %.3f) yaw %.2f pitch %.2f fov %.1f",
@@ -628,7 +627,7 @@ void App::do_save_scene(const std::string& path)
 		if (matIdx < materials.size() && materials[matIdx].edited)
 			data.nodeMaterials[i] = materials[matIdx];
 	}
-	if (save_scene_file(path, data))
+	if (save_scene_file(path, data, sceneGraph))
 	{
 		currentScenePath = path;
 		LOG_INFO("Scene saved successfully");
@@ -644,14 +643,15 @@ void App::do_load_scene(const std::string& path)
 	LOG_INFO("Loading scene: %s", path.c_str());
 
 	SceneFileData data;
-	if (!load_scene_file(path, data))
+	SceneGraph loaded;
+	if (!load_scene_file(path, data, loaded))
 	{
 		LOG_ERROR("load_scene_file failed for: %s", path.c_str());
 		return;
 	}
 
 	LOG_INFO("Scene file parsed. modelPath='%s', nodes=%zu",
-			 data.modelPath.c_str(), data.sceneGraph.nodes.size());
+			 data.modelPath.c_str(), loaded.nodes.size());
 
 	renderer.unload_scene();
 	renderer.load_scene_empty();  // Loads the default cube at index 0
@@ -661,7 +661,7 @@ void App::do_load_scene(const std::string& path)
 	modelOffsets["internal://cube"] = 0;
 
 	// For each node, ensure its model is loaded and its meshIndex is re-mapped
-	for (auto& node : data.sceneGraph.nodes)
+	for (auto& node : loaded.nodes)
 	{
 		if (!node.meshIndex.has_value()) continue;
 
@@ -706,7 +706,7 @@ void App::do_load_scene(const std::string& path)
 		node.meshIndex = modelOffsets[node.modelPath] + node.meshIndexInModel;
 	}
 
-	sceneGraph = std::move(data.sceneGraph);
+	sceneGraph = std::move(loaded);
 
 	// Materials come from the source models, so saved edits go on top.
 	for (const auto& [nodeIdx, params] : data.nodeMaterials)
@@ -746,14 +746,15 @@ void App::do_load_scene(const std::string& path)
 	bool splatLoaded = false;
 	for (auto& node : sceneGraph.nodes)
 	{
-		if (!node.splat.has_value()) continue;
+		SplatComponent* splat = node.entity.try_get_mut<SplatComponent>();
+		if (!splat) continue;
 		if (splatLoaded)
 		{
 			LOG_WARN("Only one Gaussian splat cloud is supported; '%s' ignored",
-					 node.splat->path.c_str());
+					 splat->path.c_str());
 			continue;
 		}
-		splatLoaded = upload_splat_cloud(*node.splat);
+		splatLoaded = upload_splat_cloud(*splat);
 	}
 
 	// Sync scene graph → mesh transforms and lights
@@ -846,10 +847,10 @@ void App::do_import_splat(const std::string& path)
 			 ++i)
 		{
 			auto& node = sceneGraph.nodes[i];
-			if (!node.splat.has_value()) continue;
-			node.splat.reset();
+			if (!node.entity.has<SplatComponent>()) continue;
+			node.entity.remove<SplatComponent>();
 			if (node.children.empty() && !node.meshIndex.has_value() &&
-				!node.light.has_value())
+				!node.entity.has<LightComponent>())
 			{
 				delete_node(i);
 				removed = true;
@@ -861,7 +862,7 @@ void App::do_import_splat(const std::string& path)
 	std::string name = std::filesystem::path(path).stem().string();
 	uint32_t idx = sceneGraph.add_node(name, colmap_to_y_up(), std::nullopt, {},
 									   0, std::nullopt);
-	sceneGraph.nodes[idx].splat = splat;
+	sceneGraph.nodes[idx].entity.set<SplatComponent>(splat);
 	sceneGraph.update_world_transforms();
 	selection.selectedNode = idx;
 }
@@ -871,11 +872,14 @@ void App::sync_splats()
 	if (!splatSystem_) return;
 
 	const SceneNode* active = nullptr;
+	const SplatComponent* activeSplat = nullptr;
 	for (const auto& node : sceneGraph.nodes)
 	{
-		if (node.splat.has_value() && node.splat->count > 0)
+		const auto* splat = node.entity.try_get<SplatComponent>();
+		if (splat && splat->count > 0)
 		{
 			active = &node;
+			activeSplat = splat;
 			break;
 		}
 	}
@@ -888,8 +892,7 @@ void App::sync_splats()
 	}
 
 	splatSystem_->set_transform(active->worldTransform);
-	splatSystem_->set_render_mode(active->splat->mode,
-								  active->splat->pointSize);
+	splatSystem_->set_render_mode(activeSplat->mode, activeSplat->pointSize);
 }
 
 void App::do_delete_selected()

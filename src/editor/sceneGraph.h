@@ -1,5 +1,7 @@
 #pragma once
 
+#include <flecs.h>
+
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <optional>
@@ -44,6 +46,7 @@ glm::mat4 make_light_transform(const glm::vec3& position,
 struct SceneNode
 {
 	std::string name;
+	flecs::entity entity;  // owned by SceneGraph::world
 	glm::mat4 localTransform{1.0f};
 	glm::mat4 worldTransform{1.0f};
 
@@ -52,20 +55,31 @@ struct SceneNode
 	std::string modelPath;				// source GLB/GLTF path
 	uint32_t meshIndexInModel = 0;		// index within that model's mesh list
 
-	// Light link
-	std::optional<LightComponent> light;
-
-	// Gaussian splat link
-	std::optional<SplatComponent> splat;
+	// LightComponent and SplatComponent live on `entity` as flecs components.
 
 	std::optional<uint32_t> parent;	 // into SceneGraph::nodes
 	std::vector<uint32_t> children;
 };
 
+// Owns a flecs world; every node has an entity in it that lives exactly as
+// long as the node. Move-only, since entities belong to this world.
 struct SceneGraph
 {
+	flecs::world world;
 	std::vector<SceneNode> nodes;
 	std::vector<uint32_t> roots;  // nodes with no parent
+
+	SceneGraph() = default;
+	SceneGraph(const SceneGraph&) = delete;
+	SceneGraph& operator=(const SceneGraph&) = delete;
+	// The moved-from graph gets a fresh empty world so it stays usable.
+	SceneGraph(SceneGraph&& other);
+	SceneGraph& operator=(SceneGraph&& other);
+
+	// Appends an empty node with a new entity. The only place node entities
+	// are created. Leaves parent/children/roots to the caller; the reference
+	// is invalidated by the next push.
+	SceneNode& push_node();
 
 	uint32_t add_node(const std::string& name, const glm::mat4& localTransform,
 					  std::optional<uint32_t> meshIndex,

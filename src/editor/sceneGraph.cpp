@@ -55,7 +55,7 @@ uint32_t SceneGraph::add_node(const std::string& name,
 {
 	uint32_t idx = static_cast<uint32_t>(nodes.size());
 
-	SceneNode node;
+	SceneNode& node = push_node();
 	node.name = name;
 	node.localTransform = localTransform;
 	node.worldTransform = localTransform;
@@ -63,8 +63,6 @@ uint32_t SceneGraph::add_node(const std::string& name,
 	node.modelPath = modelPath;
 	node.meshIndexInModel = meshIndexInModel;
 	node.parent = parentId;
-
-	nodes.push_back(std::move(node));
 
 	if (parentId.has_value())
 		nodes[parentId.value()].children.push_back(idx);
@@ -81,7 +79,7 @@ uint32_t SceneGraph::add_light_node(const std::string& name,
 {
 	uint32_t idx =
 		add_node(name, localTransform, std::nullopt, {}, 0, parentId);
-	nodes[idx].light = light;
+	nodes[idx].entity.set<LightComponent>(light);
 	return idx;
 }
 
@@ -114,6 +112,8 @@ void SceneGraph::remove_node(uint32_t nodeIdx)
 					roots.end());
 	}
 
+	for (uint32_t idx : toRemove) nodes[idx].entity.destruct();
+
 	// Erase nodes from back to front
 	for (uint32_t idx : toRemove) nodes.erase(nodes.begin() + idx);
 
@@ -137,8 +137,38 @@ void SceneGraph::remove_node(uint32_t nodeIdx)
 	for (auto& root : roots) root = compute_new_index(root);
 }
 
+SceneGraph::SceneGraph(SceneGraph&& other)
+	: world(std::move(other.world)),
+	  nodes(std::move(other.nodes)),
+	  roots(std::move(other.roots))
+{
+	other.world = flecs::world();
+	other.nodes.clear();
+	other.roots.clear();
+}
+
+SceneGraph& SceneGraph::operator=(SceneGraph&& other)
+{
+	if (this == &other) return *this;
+	world = std::move(other.world);	 // releases this graph's old world
+	nodes = std::move(other.nodes);
+	roots = std::move(other.roots);
+	other.world = flecs::world();
+	other.nodes.clear();
+	other.roots.clear();
+	return *this;
+}
+
+SceneNode& SceneGraph::push_node()
+{
+	SceneNode& node = nodes.emplace_back();
+	node.entity = world.entity();
+	return node;
+}
+
 void SceneGraph::clear()
 {
+	for (auto& node : nodes) node.entity.destruct();
 	nodes.clear();
 	roots.clear();
 }
@@ -164,8 +194,9 @@ void SceneGraph::collect_lights(LightEnvironment& env) const
 
 	for (const auto& node : nodes)
 	{
-		if (!node.light.has_value()) continue;
-		const LightComponent& l = node.light.value();
+		const LightComponent* lp = node.entity.try_get<LightComponent>();
+		if (!lp) continue;
+		const LightComponent& l = *lp;
 
 		glm::vec3 position = glm::vec3(node.worldTransform[3]);
 		// -Z axis, normalized so node scale never skews the direction.

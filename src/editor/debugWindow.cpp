@@ -87,10 +87,9 @@ void DebugWindow::draw_node_tree(SceneGraph& sceneGraph, uint32_t nodeIdx,
 		ImGui::SetNextItemOpen(true);
 
 	std::string label = node.name;
-	if (node.light.has_value())
-		label +=
-			std::string("  [") + light_type_name(node.light->type) + " light]";
-	else if (node.splat.has_value())
+	if (const auto* light = node.entity.try_get<LightComponent>())
+		label += std::string("  [") + light_type_name(light->type) + " light]";
+	else if (node.entity.has<SplatComponent>())
 		label += "  [Gaussian splat]";
 	bool renaming = renamingNode_.has_value() && *renamingNode_ == nodeIdx;
 	void* id = reinterpret_cast<void*>(static_cast<uintptr_t>(nodeIdx));
@@ -183,7 +182,10 @@ static void add_light(SceneGraph& sceneGraph, Selection& selection,
 
 	uint32_t count = 0;
 	for (const auto& n : sceneGraph.nodes)
-		if (n.light.has_value() && n.light->type == type) ++count;
+	{
+		const auto* light = n.entity.try_get<LightComponent>();
+		if (light && light->type == type) ++count;
+	}
 	std::string name =
 		std::string(light_type_name(type)) + " Light " + std::to_string(count);
 
@@ -457,13 +459,14 @@ void DebugWindow::draw(Renderer& renderer, LightEnvironment& lights,
 			 ++i)
 		{
 			const auto& node = sceneGraph.nodes[i];
-			if (!node.light.has_value()) continue;
+			const auto* light = node.entity.try_get<LightComponent>();
+			if (!light) continue;
 			any = true;
 			ImGui::PushID(static_cast<int>(i));
 			bool isSelected = selection.selectedNode.has_value() &&
 							  selection.selectedNode.value() == i;
 			std::string label =
-				node.name + "  [" + light_type_name(node.light->type) + "]";
+				node.name + "  [" + light_type_name(light->type) + "]";
 			if (ImGui::Selectable(label.c_str(), isSelected))
 				selection.selectedNode = i;
 			ImGui::PopID();
@@ -595,7 +598,7 @@ void DebugWindow::draw(Renderer& renderer, LightEnvironment& lights,
 			ImGuizmo::DecomposeMatrixToComponents(
 				glm::value_ptr(node.localTransform), matrixTranslation,
 				matrixRotation, matrixScale);
-			if (node.light.has_value())
+			if (auto* light = node.entity.try_get_mut<LightComponent>())
 			{
 				// Light nodes: editable position/rotation, scale is unused.
 				bool changed =
@@ -608,9 +611,9 @@ void DebugWindow::draw(Renderer& renderer, LightEnvironment& lights,
 						matrixTranslation, matrixRotation, unitScale,
 						glm::value_ptr(node.localTransform));
 				}
-				draw_light_inspector(*node.light);
+				draw_light_inspector(*light);
 			}
-			else if (node.splat.has_value())
+			else if (auto* splat = node.entity.try_get_mut<SplatComponent>())
 			{
 				ImGui::Text("Position: %.2f, %.2f, %.2f", matrixTranslation[0],
 							matrixTranslation[1], matrixTranslation[2]);
@@ -618,7 +621,7 @@ void DebugWindow::draw(Renderer& renderer, LightEnvironment& lights,
 							matrixRotation[1], matrixRotation[2]);
 				ImGui::Text("Scale:    %.2f, %.2f, %.2f", matrixScale[0],
 							matrixScale[1], matrixScale[2]);
-				draw_splat_inspector(*node.splat);
+				draw_splat_inspector(*splat);
 			}
 			else
 			{

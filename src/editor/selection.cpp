@@ -146,7 +146,7 @@ void Selection::pick(float mouseX, float mouseY, float screenW, float screenH,
 		const auto& node = sceneGraph.nodes[i];
 
 		// Lights have no mesh: pick a small box around the light's origin.
-		if (node.light.has_value())
+		if (node.entity.has<LightComponent>())
 		{
 			constexpr float LIGHT_PICK_HALF_EXTENT = 0.25f;
 			AABB box;

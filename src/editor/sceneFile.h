@@ -11,12 +11,15 @@
 struct SceneFileData
 {
 	std::string modelPath;
-	SceneGraph sceneGraph;
 	Camera camera;
 	LightEnvironment lights;
-	// Editor-changed materials, keyed by index into sceneGraph.nodes
+	// Editor-changed materials, keyed by index into the graph's nodes
 	std::map<uint32_t, MaterialParams> nodeMaterials;
 };
 
-bool save_scene_file(const std::string& path, const SceneFileData& data);
-bool load_scene_file(const std::string& path, SceneFileData& data);
+// The scene graph is passed separately because SceneGraph is move-only and
+// owns a flecs world. load_scene_file clears `graph` before filling it.
+bool save_scene_file(const std::string& path, const SceneFileData& data,
+					 const SceneGraph& graph);
+bool load_scene_file(const std::string& path, SceneFileData& data,
+					 SceneGraph& graph);
