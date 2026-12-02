@@ -153,7 +153,7 @@ void Selection::pick(float mouseX, float mouseY, float screenW, float screenH,
 			box.expand(glm::vec3(-LIGHT_PICK_HALF_EXTENT));
 			box.expand(glm::vec3(LIGHT_PICK_HALF_EXTENT));
 			glm::mat4 at = glm::translate(glm::mat4{1.0f},
-										  glm::vec3(node.worldTransform[3]));
+										  glm::vec3(node.transform().world[3]));
 			float t = 0.0f;
 			if (ray_aabb(ray, box, at, t) && t < closestT)
 			{
@@ -163,17 +163,18 @@ void Selection::pick(float mouseX, float mouseY, float screenW, float screenH,
 			continue;
 		}
 
-		if (!node.meshIndex.has_value()) continue;
+		if (!node.mesh_index().has_value()) continue;
 
-		uint32_t mi = node.meshIndex.value();
+		uint32_t mi = node.mesh_index().value();
 		if (mi >= meshes.size()) continue;
 
 		// The box only rejects: overlapping boxes must not decide the winner.
 		float boxT = 0.0f;
 		float t = 0.0f;
-		if (ray_aabb(ray, meshes[mi].localBounds, node.worldTransform, boxT) &&
+		if (ray_aabb(ray, meshes[mi].localBounds, node.transform().world,
+					 boxT) &&
 			boxT < closestT &&
-			ray_triangles(ray, meshes[mi], node.worldTransform, t) &&
+			ray_triangles(ray, meshes[mi], node.transform().world, t) &&
 			t < closestT)
 		{
 			closestT = t;

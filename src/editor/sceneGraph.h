@@ -8,30 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "graphics/light.h"
-#include "loaders/gaussianSplatLoader.h"
-
-// Light attached to a scene node. Position comes from the node's world
-// translation and direction from its local -Z axis, so the gizmo edits both.
-struct LightComponent
-{
-	LightType type = LightType::Point;
-	glm::vec3 color{1.0f};
-	float intensity = 1.0f;
-	float radius = 10.0f;						 // point / spot
-	float innerConeAngle = glm::radians(25.0f);	 // spot, radians
-	float outerConeAngle = glm::radians(35.0f);	 // spot, radians
-};
-
-// Gaussian splat cloud attached to a scene node. The node's world transform
-// places the cloud. Only one cloud is rendered at a time.
-struct SplatComponent
-{
-	std::string path;  // source .ply
-	SplatRenderMode mode = SplatRenderMode::Gaussian;
-	float pointSize = 2.0f;	 // pixels, Points mode
-	uint32_t count = 0;		 // runtime only: splats loaded on the GPU
-};
+#include "sceneComponents.h"
 
 // Captures are usually in COLMAP convention (Y down, Z forward); rotating
 // 180 degrees about X makes them upright in this Y-up editor.
@@ -47,15 +24,23 @@ struct SceneNode
 {
 	std::string name;
 	flecs::entity entity;  // owned by SceneGraph::world
-	glm::mat4 localTransform{1.0f};
-	glm::mat4 worldTransform{1.0f};
+	// Access on demand: adding ECS components can invalidate references.
+	TransformComponent& transform()
+	{
+		return *entity.try_get_mut<TransformComponent>();
+	}
+	const TransformComponent& transform() const
+	{
+		return *entity.try_get<TransformComponent>();
+	}
 
-	// Mesh link
-	std::optional<uint32_t> meshIndex;	// runtime index into Renderer::meshes_
-	std::string modelPath;				// source GLB/GLTF path
-	uint32_t meshIndexInModel = 0;		// index within that model's mesh list
+	std::optional<uint32_t> mesh_index() const
+	{
+		const auto* mesh = entity.try_get<MeshRef>();
+		return mesh ? mesh->meshIndex : std::nullopt;
+	}
 
-	// LightComponent and SplatComponent live on `entity` as flecs components.
+	// Transform, light and splat data live on the entity as ECS components.
 
 	std::optional<uint32_t> parent;	 // into SceneGraph::nodes
 	std::vector<uint32_t> children;
@@ -69,7 +54,7 @@ struct SceneGraph
 	std::vector<SceneNode> nodes;
 	std::vector<uint32_t> roots;  // nodes with no parent
 
-	SceneGraph() = default;
+	SceneGraph();
 	SceneGraph(const SceneGraph&) = delete;
 	SceneGraph& operator=(const SceneGraph&) = delete;
 	// The moved-from graph gets a fresh empty world so it stays usable.
@@ -91,8 +76,13 @@ struct SceneGraph
 							const glm::mat4& localTransform,
 							std::optional<uint32_t> parentId = std::nullopt);
 
+	// Updates ChildOf and the editor ordering/index compatibility lists
+	// together.
+	bool set_parent(uint32_t nodeIdx, std::optional<uint32_t> parentId);
 	void remove_node(uint32_t nodeIdx);
 	void update_world_transforms();
+	// Compute from current locals so edits do not depend on the last frame.
+	glm::mat4 parent_world_transform(uint32_t nodeIdx);
 	void clear();
 
 	// Rebuild env's directional/point/spot lists from light nodes. Ambient is
@@ -100,5 +90,5 @@ struct SceneGraph
 	void collect_lights(LightEnvironment& env) const;
 
    private:
-	void update_node(uint32_t nodeIdx, const glm::mat4& parentWorld);
+	flecs::system transformSystem_;
 };

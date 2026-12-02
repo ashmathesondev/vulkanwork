@@ -16,9 +16,11 @@
 #include <string>
 #include <vector>
 
+#include "editor/componentInspector.h"
 #include "editor/gizmo.h"
 #include "editor/sceneGraph.h"
 #include "editor/selection.h"
+#include "editor/transformEditing.h"
 #include "graphics/light.h"
 #include "graphics/renderer.h"
 
@@ -197,8 +199,6 @@ static void add_light(SceneGraph& sceneGraph, Selection& selection,
 // Render settings of a Gaussian splat node.
 static void draw_splat_inspector(SplatComponent& splat)
 {
-	ImGui::Separator();
-	ImGui::Text("Gaussian Splat");
 	ImGui::TextWrapped("File: %s", splat.path.c_str());
 	if (splat.count > 0)
 		ImGui::Text("Splats: %u", splat.count);
@@ -221,9 +221,6 @@ static void draw_splat_inspector(SplatComponent& splat)
 // Editable properties of a light node.
 static void draw_light_inspector(LightComponent& light)
 {
-	ImGui::Separator();
-	ImGui::Text("Light");
-
 	int typeInt = static_cast<int>(light.type);
 	const char* types[] = {"Directional", "Point", "Spot"};
 	if (ImGui::Combo("Type", &typeInt, types, IM_ARRAYSIZE(types)))
@@ -374,10 +371,152 @@ static void draw_material_inspector(Renderer& renderer, DebugWindow& window,
 						   window.textureError.c_str());
 }
 
+static void draw_transform_component(flecs::entity entity,
+									 InspectorContext& context)
+{
+	auto& gizmo = context.gizmo;
+	// Gizmo operation
+	int opInt = static_cast<int>(gizmo.operation);
+	ImGui::Text("Gizmo Mode (W/E/R):");
+	ImGui::RadioButton("Translate", &opInt, 0);
+	ImGui::SameLine();
+	ImGui::RadioButton("Rotate", &opInt, 1);
+	ImGui::SameLine();
+	ImGui::RadioButton("Scale", &opInt, 2);
+	gizmo.operation = static_cast<Gizmo::Op>(opInt);
+
+	// Shared space for the gizmo and numeric transform fields
+	int spaceInt = static_cast<int>(gizmo.space);
+	ImGui::RadioButton("World", &spaceInt, 0);
+	ImGui::SameLine();
+	ImGui::RadioButton("Local", &spaceInt, 1);
+	gizmo.space = static_cast<Gizmo::Space>(spaceInt);
+
+	// Snap
+	ImGui::Checkbox("Snap", &gizmo.useSnap);
+	if (gizmo.useSnap)
+	{
+		switch (gizmo.operation)
+		{
+			case Gizmo::Op::Translate:
+				ImGui::SliderFloat("Snap##T", &gizmo.snapTranslate, 0.1f, 5.0f);
+				break;
+			case Gizmo::Op::Rotate:
+				ImGui::SliderFloat("Snap##R", &gizmo.snapRotate, 1.0f, 90.0f);
+				break;
+			case Gizmo::Op::Scale:
+				ImGui::SliderFloat("Snap##S", &gizmo.snapScale, 0.01f, 1.0f);
+				break;
+		}
+	}
+
+	const bool worldSpace = gizmo.space == Gizmo::Space::World;
+	ImGui::TextDisabled(worldSpace ? "World transform"
+								   : "Local transform (relative to parent)");
+	const bool editable =
+		!worldSpace || can_edit_world_transform(context.parentWorld);
+	if (!editable)
+		ImGui::TextDisabled(
+			"World editing unavailable: parent transform has zero scale");
+	ImGui::BeginDisabled(!editable);
+	float position[3], rotation[3], scale[3];
+	auto* transform = entity.try_get_mut<TransformComponent>();
+	glm::mat4 matrix =
+		transform_in_space(*transform, context.parentWorld, worldSpace);
+	ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(matrix), position,
+										  rotation, scale);
+	bool positionChanged = ImGui::DragFloat3("Position", position, 0.05f);
+	bool basisChanged = ImGui::DragFloat3("Rotation", rotation, 0.5f);
+	basisChanged |= ImGui::DragFloat3("Scale", scale, 0.01f);
+	if (positionChanged || basisChanged)
+	{
+		// Translation alone preserves any shear or signed scale in the matrix.
+		if (basisChanged)
+			ImGuizmo::RecomposeMatrixFromComponents(position, rotation, scale,
+													glm::value_ptr(matrix));
+		else
+			matrix[3] = glm::vec4(position[0], position[1], position[2], 1.0f);
+		if (set_transform_in_space(*transform, matrix, context.parentWorld,
+								   worldSpace))
+			entity.modified<TransformComponent>();
+	}
+	ImGui::EndDisabled();
+}
+
+static void register_component_inspectors(flecs::world& world)
+{
+	// Adding a component editor requires only a registration here; the
+	// inspector discovers the selected entity's components without object-type
+	// branches.
+	auto transform = world.component<TransformComponent>();
+	if (!transform.has<ComponentInspector>())
+		transform.set<ComponentInspector>(
+			{"Transform", 0, draw_transform_component});
+	auto light = world.component<LightComponent>();
+	if (!light.has<ComponentInspector>())
+		light.set<ComponentInspector>(
+			{"Light", 10, [](flecs::entity e, InspectorContext&)
+			 {
+				 draw_light_inspector(*e.try_get_mut<LightComponent>());
+				 e.modified<LightComponent>();
+			 }});
+	auto splat = world.component<SplatComponent>();
+	if (!splat.has<ComponentInspector>())
+		splat.set<ComponentInspector>(
+			{"Gaussian Splat", 20, [](flecs::entity e, InspectorContext&)
+			 {
+				 draw_splat_inspector(*e.try_get_mut<SplatComponent>());
+				 e.modified<SplatComponent>();
+			 }});
+	auto mesh = world.component<MeshRef>();
+	if (!mesh.has<ComponentInspector>())
+		mesh.set<ComponentInspector>(
+			{"Mesh", 30, [](flecs::entity e, InspectorContext& context)
+			 {
+				 const auto* ref = e.try_get<MeshRef>();
+				 ImGui::TextWrapped("Source: %s", ref->modelPath.c_str());
+				 ImGui::Text("Mesh in model: %u", ref->meshIndexInModel);
+				 if (ref->meshIndex)
+					 draw_material_inspector(context.renderer, context.window,
+											 *ref->meshIndex);
+				 else
+					 ImGui::TextDisabled("Mesh not loaded");
+			 }});
+}
+
+static void draw_entity_inspector(flecs::entity entity,
+								  InspectorContext& context)
+{
+	if (!entity || !entity.is_alive()) return;
+	ImGui::PushID(static_cast<int>(entity.id()));
+	for (const auto& section : inspector_sections(entity))
+	{
+		ImGui::PushID(static_cast<int>(section.component.id()));
+		const auto name = section.component.name();
+		const char* label =
+			section.editor.label ? section.editor.label : name.c_str();
+		if (!label || !*label) label = "Component";
+		if (ImGui::CollapsingHeader(label, ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			if (section.editor.draw)
+				section.editor.draw(entity, context);
+			else if (const auto* type =
+						 section.component.try_get<flecs::Component>();
+					 type && type->size > 0)
+				ImGui::TextDisabled("No property editor registered");
+			else
+				ImGui::TextDisabled("Tag");
+		}
+		ImGui::PopID();
+	}
+	ImGui::PopID();
+}
+
 void DebugWindow::draw(Renderer& renderer, LightEnvironment& lights,
 					   Selection& selection, Gizmo& gizmo,
 					   SceneGraph& sceneGraph)
 {
+	register_component_inspectors(sceneGraph.world);
 	ImGuiIO& io = ImGui::GetIO();
 	VkExtent2D extent = renderer.swapchain_extent();
 
@@ -553,87 +692,10 @@ void DebugWindow::draw(Renderer& renderer, LightEnvironment& lights,
 
 			ImGui::Separator();
 
-			// Gizmo operation
-			int opInt = static_cast<int>(gizmo.operation);
-			ImGui::Text("Gizmo Mode (W/E/R):");
-			ImGui::RadioButton("Translate", &opInt, 0);
-			ImGui::SameLine();
-			ImGui::RadioButton("Rotate", &opInt, 1);
-			ImGui::SameLine();
-			ImGui::RadioButton("Scale", &opInt, 2);
-			gizmo.operation = static_cast<Gizmo::Op>(opInt);
-
-			// Gizmo space
-			int spaceInt = static_cast<int>(gizmo.space);
-			ImGui::RadioButton("World", &spaceInt, 0);
-			ImGui::SameLine();
-			ImGui::RadioButton("Local", &spaceInt, 1);
-			gizmo.space = static_cast<Gizmo::Space>(spaceInt);
-
-			// Snap
-			ImGui::Checkbox("Snap", &gizmo.useSnap);
-			if (gizmo.useSnap)
-			{
-				switch (gizmo.operation)
-				{
-					case Gizmo::Op::Translate:
-						ImGui::SliderFloat("Snap##T", &gizmo.snapTranslate,
-										   0.1f, 5.0f);
-						break;
-					case Gizmo::Op::Rotate:
-						ImGui::SliderFloat("Snap##R", &gizmo.snapRotate, 1.0f,
-										   90.0f);
-						break;
-					case Gizmo::Op::Scale:
-						ImGui::SliderFloat("Snap##S", &gizmo.snapScale, 0.01f,
-										   1.0f);
-						break;
-				}
-			}
-
-			// Decompose and display transform (relative to the parent node)
-			ImGui::Separator();
-			ImGui::TextDisabled("Local transform (relative to parent)");
-			float matrixTranslation[3], matrixRotation[3], matrixScale[3];
-			ImGuizmo::DecomposeMatrixToComponents(
-				glm::value_ptr(node.localTransform), matrixTranslation,
-				matrixRotation, matrixScale);
-			if (auto* light = node.entity.try_get_mut<LightComponent>())
-			{
-				// Light nodes: editable position/rotation, scale is unused.
-				bool changed =
-					ImGui::DragFloat3("Position", matrixTranslation, 0.05f);
-				changed |= ImGui::DragFloat3("Rotation", matrixRotation, 0.5f);
-				if (changed)
-				{
-					float unitScale[3] = {1.0f, 1.0f, 1.0f};
-					ImGuizmo::RecomposeMatrixFromComponents(
-						matrixTranslation, matrixRotation, unitScale,
-						glm::value_ptr(node.localTransform));
-				}
-				draw_light_inspector(*light);
-			}
-			else if (auto* splat = node.entity.try_get_mut<SplatComponent>())
-			{
-				ImGui::Text("Position: %.2f, %.2f, %.2f", matrixTranslation[0],
-							matrixTranslation[1], matrixTranslation[2]);
-				ImGui::Text("Rotation: %.1f, %.1f, %.1f", matrixRotation[0],
-							matrixRotation[1], matrixRotation[2]);
-				ImGui::Text("Scale:    %.2f, %.2f, %.2f", matrixScale[0],
-							matrixScale[1], matrixScale[2]);
-				draw_splat_inspector(*splat);
-			}
-			else
-			{
-				ImGui::Text("Position: %.2f, %.2f, %.2f", matrixTranslation[0],
-							matrixTranslation[1], matrixTranslation[2]);
-				ImGui::Text("Rotation: %.1f, %.1f, %.1f", matrixRotation[0],
-							matrixRotation[1], matrixRotation[2]);
-				ImGui::Text("Scale:    %.2f, %.2f, %.2f", matrixScale[0],
-							matrixScale[1], matrixScale[2]);
-				if (node.meshIndex.has_value())
-					draw_material_inspector(renderer, *this, *node.meshIndex);
-			}
+			InspectorContext context{
+				renderer, *this, gizmo,
+				sceneGraph.parent_world_transform(nodeIdx)};
+			draw_entity_inspector(node.entity, context);
 		}
 	}
 	else

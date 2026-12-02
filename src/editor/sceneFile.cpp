@@ -212,12 +212,17 @@ bool save_scene_file(const std::string& path, const SceneFileData& data,
 	{
 		json n;
 		n["name"] = node.name;
-		n["localTransform"] = mat4_to_json(node.localTransform);
-		n["meshIndex"] = node.meshIndex.has_value()
-							 ? json(node.meshIndex.value())
+		n["localTransform"] = mat4_to_json(node.transform().local);
+		n["meshIndex"] = node.mesh_index().has_value()
+							 ? json(node.mesh_index().value())
 							 : json(nullptr);
-		n["modelPath"] = node.modelPath;
-		n["meshIndexInModel"] = node.meshIndexInModel;
+		n["modelPath"] = node.entity.has<MeshRef>()
+							 ? node.entity.try_get<MeshRef>()->modelPath
+							 : std::string{};
+		n["meshIndexInModel"] =
+			node.entity.has<MeshRef>()
+				? node.entity.try_get<MeshRef>()->meshIndexInModel
+				: 0u;
 		auto editedMaterial =
 			data.nodeMaterials.find(static_cast<uint32_t>(nodesArr.size()));
 		if (editedMaterial != data.nodeMaterials.end())
@@ -372,20 +377,23 @@ bool load_scene_file(const std::string& path, SceneFileData& data,
 	graph.clear();
 	if (root.contains("nodes"))
 	{
+		std::vector<std::optional<uint32_t>> requestedParents;
 		for (const auto& n : root["nodes"])
 		{
 			uint32_t nodeIdx = static_cast<uint32_t>(graph.nodes.size());
 			SceneNode& node = graph.push_node();
 			node.name = n.value("name", std::string{});
 			if (n.contains("localTransform"))
-				node.localTransform = json_to_mat4(n["localTransform"]);
-			node.worldTransform = node.localTransform;
+				node.transform().local = json_to_mat4(n["localTransform"]);
+			node.transform().world = node.transform().local;
 
+			MeshRef mesh;
 			if (n.contains("meshIndex") && !n["meshIndex"].is_null())
-				node.meshIndex = n["meshIndex"].get<uint32_t>();
-
-			node.modelPath = n.value("modelPath", std::string{});
-			node.meshIndexInModel = n.value("meshIndexInModel", 0u);
+				mesh.meshIndex = n["meshIndex"].get<uint32_t>();
+			mesh.modelPath = n.value("modelPath", std::string{});
+			mesh.meshIndexInModel = n.value("meshIndexInModel", 0u);
+			if (mesh.meshIndex || !mesh.modelPath.empty())
+				node.entity.set<MeshRef>(mesh);
 
 			if (n.contains("material"))
 			{
@@ -397,8 +405,10 @@ bool load_scene_file(const std::string& path, SceneFileData& data,
 							 node.name.c_str());
 			}
 
-			if (n.contains("parent") && !n["parent"].is_null())
-				node.parent = n["parent"].get<uint32_t>();
+			requestedParents.push_back(
+				n.contains("parent") && !n["parent"].is_null()
+					? std::optional<uint32_t>{n["parent"].get<uint32_t>()}
+					: std::nullopt);
 
 			if (n.contains("splat"))
 			{
@@ -428,18 +438,19 @@ bool load_scene_file(const std::string& path, SceneFileData& data,
 						"load_scene_file: node '%s' has unknown light type",
 						node.name.c_str());
 			}
-
-			if (n.contains("children"))
-			{
-				for (const auto& c : n["children"])
-					node.children.push_back(c.get<uint32_t>());
-			}
 		}
 
-		// Rebuild roots list
-		for (uint32_t i = 0; i < static_cast<uint32_t>(graph.nodes.size()); ++i)
+		// Parent links are authoritative. Rebuild ECS relationships and editor
+		// order after all entities exist, including forward references.
+		for (uint32_t i = 0; i < graph.nodes.size(); ++i)
 		{
-			if (!graph.nodes[i].parent.has_value()) graph.roots.push_back(i);
+			if (!graph.set_parent(i, requestedParents[i]))
+			{
+				LOG_WARN(
+					"load_scene_file: invalid parent for node '%s'; using root",
+					graph.nodes[i].name.c_str());
+				graph.set_parent(i, std::nullopt);
+			}
 		}
 	}
 

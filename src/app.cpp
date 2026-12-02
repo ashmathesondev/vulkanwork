@@ -287,11 +287,9 @@ void App::main_loop()
 				VkExtent2D ext = renderer.swapchain_extent();
 				// The gizmo works in world space, node transforms are relative
 				// to the parent.
-				glm::mat4 parentWorld{1.0f};
-				if (node.parent.has_value() &&
-					*node.parent < sceneGraph.nodes.size())
-					parentWorld = sceneGraph.nodes[*node.parent].worldTransform;
-				glm::mat4 world = parentWorld * node.localTransform;
+				const glm::mat4 parentWorld =
+					sceneGraph.parent_world_transform(nodeIdx);
+				glm::mat4 world = parentWorld * node.transform().local;
 				bool changed = gizmo.manipulate(
 					renderer.last_view(), renderer.last_proj(), world, 0.0f,
 					0.0f, static_cast<float>(ext.width),
@@ -299,7 +297,7 @@ void App::main_loop()
 				// A zero-scale parent has no inverse, and would write NaNs
 				if (changed && std::abs(glm::determinant(parentWorld)) >
 								   std::numeric_limits<float>::min())
-					node.localTransform = glm::inverse(parentWorld) * world;
+					node.transform().local = glm::inverse(parentWorld) * world;
 			}
 		}
 
@@ -328,9 +326,10 @@ void App::main_loop()
 		auto& meshes = renderer.meshes();
 		for (const auto& node : sceneGraph.nodes)
 		{
-			if (node.meshIndex.has_value() &&
-				node.meshIndex.value() < meshes.size())
-				meshes[node.meshIndex.value()].transform = node.worldTransform;
+			if (node.mesh_index().has_value() &&
+				node.mesh_index().value() < meshes.size())
+				meshes[node.mesh_index().value()].transform =
+					node.transform().world;
 		}
 		sync_splats();
 
@@ -346,7 +345,8 @@ void App::main_loop()
 		std::optional<uint32_t> selectedMesh;
 		if (selection.selectedNode.has_value() &&
 			*selection.selectedNode < sceneGraph.nodes.size())
-			selectedMesh = sceneGraph.nodes[*selection.selectedNode].meshIndex;
+			selectedMesh =
+				sceneGraph.nodes[*selection.selectedNode].mesh_index();
 		renderer.update_debug_lines(lights, selectedMesh);
 		renderer.draw_scene(frame->cmd);
 
@@ -621,7 +621,7 @@ void App::do_save_scene(const std::string& path)
 	for (uint32_t i = 0; i < static_cast<uint32_t>(sceneGraph.nodes.size());
 		 ++i)
 	{
-		const auto& meshIdx = sceneGraph.nodes[i].meshIndex;
+		const auto& meshIdx = sceneGraph.nodes[i].mesh_index();
 		if (!meshIdx.has_value() || *meshIdx >= meshes.size()) continue;
 		uint32_t matIdx = meshes[*meshIdx].materialIndex;
 		if (matIdx < materials.size() && materials[matIdx].edited)
@@ -663,47 +663,49 @@ void App::do_load_scene(const std::string& path)
 	// For each node, ensure its model is loaded and its meshIndex is re-mapped
 	for (auto& node : loaded.nodes)
 	{
-		if (!node.meshIndex.has_value()) continue;
+		auto* mesh = node.entity.try_get_mut<MeshRef>();
+		if (!mesh || !mesh->meshIndex) continue;
 
 		// Backward compatibility: if node has no modelPath, use the global one
-		if (node.modelPath.empty())
+		if (mesh->modelPath.empty())
 		{
 			bool looksLikeLegacyCube =
 				node.name == "Cube" &&
-				(data.modelPath.empty() || node.meshIndex.value() != 0);
+				(data.modelPath.empty() || mesh->meshIndex.value() != 0);
 			if (looksLikeLegacyCube)
 			{
-				node.modelPath = "internal://cube";
-				node.meshIndexInModel = 0;
+				mesh->modelPath = "internal://cube";
+				mesh->meshIndexInModel = 0;
 			}
 			else
 			{
-				node.modelPath = data.modelPath;
-				node.meshIndexInModel = node.meshIndex.value();
+				mesh->modelPath = data.modelPath;
+				mesh->meshIndexInModel = mesh->meshIndex.value();
 			}
 		}
 
-		if (node.modelPath.empty()) continue;
+		if (mesh->modelPath.empty()) continue;
 
-		if (modelOffsets.find(node.modelPath) == modelOffsets.end())
+		if (modelOffsets.find(mesh->modelPath) == modelOffsets.end())
 		{
-			LOG_INFO("Loading model dependency: %s", node.modelPath.c_str());
+			LOG_INFO("Loading model dependency: %s", mesh->modelPath.c_str());
 			uint32_t offset = static_cast<uint32_t>(renderer.meshes().size());
 			try
 			{
-				renderer.import_gltf(node.modelPath);
-				modelOffsets[node.modelPath] = offset;
+				renderer.import_gltf(mesh->modelPath);
+				modelOffsets[mesh->modelPath] = offset;
 			}
 			catch (const std::exception& e)
 			{
 				LOG_ERROR("Failed to load model '%s': %s",
-						  node.modelPath.c_str(), e.what());
-				node.meshIndex.reset();
+						  mesh->modelPath.c_str(), e.what());
+				mesh->meshIndex.reset();
 				continue;
 			}
 		}
 
-		node.meshIndex = modelOffsets[node.modelPath] + node.meshIndexInModel;
+		mesh->meshIndex =
+			modelOffsets[mesh->modelPath] + mesh->meshIndexInModel;
 	}
 
 	sceneGraph = std::move(loaded);
@@ -712,7 +714,7 @@ void App::do_load_scene(const std::string& path)
 	for (const auto& [nodeIdx, params] : data.nodeMaterials)
 	{
 		if (nodeIdx >= sceneGraph.nodes.size()) continue;
-		const auto& meshIdx = sceneGraph.nodes[nodeIdx].meshIndex;
+		const auto& meshIdx = sceneGraph.nodes[nodeIdx].mesh_index();
 		if (!meshIdx.has_value() || *meshIdx >= renderer.meshes().size())
 			continue;
 		uint32_t matIdx = renderer.meshes()[*meshIdx].materialIndex;
@@ -766,12 +768,12 @@ void App::do_load_scene(const std::string& path)
 
 	for (const auto& node : sceneGraph.nodes)
 	{
-		if (!node.meshIndex.has_value()) continue;
+		if (!node.mesh_index().has_value()) continue;
 
-		uint32_t mi = node.meshIndex.value();
+		uint32_t mi = node.mesh_index().value();
 		if (mi < meshes.size())
 		{
-			meshes[mi].transform = node.worldTransform;
+			meshes[mi].transform = node.transform().world;
 		}
 		else
 		{
@@ -849,7 +851,7 @@ void App::do_import_splat(const std::string& path)
 			auto& node = sceneGraph.nodes[i];
 			if (!node.entity.has<SplatComponent>()) continue;
 			node.entity.remove<SplatComponent>();
-			if (node.children.empty() && !node.meshIndex.has_value() &&
+			if (node.children.empty() && !node.mesh_index().has_value() &&
 				!node.entity.has<LightComponent>())
 			{
 				delete_node(i);
@@ -891,7 +893,7 @@ void App::sync_splats()
 		return;
 	}
 
-	splatSystem_->set_transform(active->worldTransform);
+	splatSystem_->set_transform(active->transform().world);
 	splatSystem_->set_render_mode(activeSplat->mode, activeSplat->pointSize);
 }
 
@@ -905,7 +907,7 @@ void App::delete_node(uint32_t nodeIdx)
 {
 	if (nodeIdx >= sceneGraph.nodes.size()) return;
 
-	auto meshIdx = sceneGraph.nodes[nodeIdx].meshIndex;
+	auto meshIdx = sceneGraph.nodes[nodeIdx].mesh_index();
 
 	// Collect all mesh indices that will be removed (node + descendants)
 	std::vector<uint32_t> meshIndicesToRemove;
@@ -916,9 +918,9 @@ void App::delete_node(uint32_t nodeIdx)
 			for (uint32_t child : sceneGraph.nodes[nodesToVisit[i]].children)
 				nodesToVisit.push_back(child);
 		for (uint32_t n : nodesToVisit)
-			if (sceneGraph.nodes[n].meshIndex.has_value())
+			if (sceneGraph.nodes[n].mesh_index().has_value())
 				meshIndicesToRemove.push_back(
-					sceneGraph.nodes[n].meshIndex.value());
+					sceneGraph.nodes[n].mesh_index().value());
 	}
 
 	// Remove the node (and descendants) from scene graph
@@ -937,12 +939,12 @@ void App::delete_node(uint32_t nodeIdx)
 	// shift.
 	for (auto& node : sceneGraph.nodes)
 	{
-		if (!node.meshIndex.has_value()) continue;
-		uint32_t oldIdx = node.meshIndex.value();
+		if (!node.mesh_index().has_value()) continue;
+		uint32_t oldIdx = node.mesh_index().value();
 		uint32_t shift = 0;
 		for (uint32_t removed : meshIndicesToRemove)
 			if (removed <= oldIdx) ++shift;
-		node.meshIndex = oldIdx - shift;
+		node.entity.try_get_mut<MeshRef>()->meshIndex = oldIdx - shift;
 	}
 
 	selection.selectedNode.reset();
@@ -952,9 +954,10 @@ void App::delete_node(uint32_t nodeIdx)
 	auto& meshes = renderer.meshes();
 	for (const auto& node : sceneGraph.nodes)
 	{
-		if (node.meshIndex.has_value() &&
-			node.meshIndex.value() < meshes.size())
-			meshes[node.meshIndex.value()].transform = node.worldTransform;
+		if (node.mesh_index().has_value() &&
+			node.mesh_index().value() < meshes.size())
+			meshes[node.mesh_index().value()].transform =
+				node.transform().world;
 	}
 }
 

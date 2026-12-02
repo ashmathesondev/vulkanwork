@@ -46,6 +46,32 @@ glm::mat4 make_light_transform(const glm::vec3& position,
 	return m;
 }
 
+static flecs::system create_transform_system(flecs::world& world)
+{
+	// The optional cascade term includes roots and orders parents before
+	// children. Run explicitly after editor edits, rather than advancing the
+	// world clock.
+
+	return world
+		.system<TransformComponent, const TransformComponent*>(
+			"UpdateSceneTransforms")
+		.kind(0)
+		.term_at(0)
+		.self()
+		.term_at(1)
+		.parent()
+		.cascade()
+		.optional()
+		.each(
+			[](TransformComponent& transform, const TransformComponent* parent)
+			{
+				transform.world =
+					parent ? parent->world * transform.local : transform.local;
+			});
+}
+
+SceneGraph::SceneGraph() : transformSystem_(create_transform_system(world)) {}
+
 uint32_t SceneGraph::add_node(const std::string& name,
 							  const glm::mat4& localTransform,
 							  std::optional<uint32_t> meshIndex,
@@ -57,17 +83,12 @@ uint32_t SceneGraph::add_node(const std::string& name,
 
 	SceneNode& node = push_node();
 	node.name = name;
-	node.localTransform = localTransform;
-	node.worldTransform = localTransform;
-	node.meshIndex = meshIndex;
-	node.modelPath = modelPath;
-	node.meshIndexInModel = meshIndexInModel;
-	node.parent = parentId;
-
-	if (parentId.has_value())
-		nodes[parentId.value()].children.push_back(idx);
-	else
-		roots.push_back(idx);
+	node.transform().local = localTransform;
+	node.transform().world = localTransform;
+	if (meshIndex || !modelPath.empty())
+		node.entity.set<MeshRef>({modelPath, meshIndexInModel, meshIndex});
+	roots.push_back(idx);
+	set_parent(idx, parentId);
 
 	return idx;
 }
@@ -81,6 +102,36 @@ uint32_t SceneGraph::add_light_node(const std::string& name,
 		add_node(name, localTransform, std::nullopt, {}, 0, parentId);
 	nodes[idx].entity.set<LightComponent>(light);
 	return idx;
+}
+
+bool SceneGraph::set_parent(uint32_t nodeIdx, std::optional<uint32_t> parentId)
+{
+	if (nodeIdx >= nodes.size() || (parentId && *parentId >= nodes.size()))
+		return false;
+	auto entity = nodes[nodeIdx].entity;
+	if (parentId)
+	{
+		// Reject cycles before modifying either representation.
+		for (auto ancestor = nodes[*parentId].entity; ancestor;
+			 ancestor = ancestor.parent())
+			if (ancestor == entity) return false;
+	}
+	auto& node = nodes[nodeIdx];
+	auto& previous = node.parent ? nodes[*node.parent].children : roots;
+	previous.erase(std::remove(previous.begin(), previous.end(), nodeIdx),
+				   previous.end());
+	node.parent = parentId;
+	if (parentId)
+	{
+		node.entity.child_of(nodes[*parentId].entity);
+		nodes[*parentId].children.push_back(nodeIdx);
+	}
+	else
+	{
+		node.entity.remove(flecs::ChildOf, flecs::Wildcard);
+		roots.push_back(nodeIdx);
+	}
+	return true;
 }
 
 void SceneGraph::remove_node(uint32_t nodeIdx)
@@ -112,7 +163,8 @@ void SceneGraph::remove_node(uint32_t nodeIdx)
 					roots.end());
 	}
 
-	for (uint32_t idx : toRemove) nodes[idx].entity.destruct();
+	for (uint32_t idx : toRemove)
+		if (nodes[idx].entity.is_alive()) nodes[idx].entity.destruct();
 
 	// Erase nodes from back to front
 	for (uint32_t idx : toRemove) nodes.erase(nodes.begin() + idx);
@@ -140,9 +192,11 @@ void SceneGraph::remove_node(uint32_t nodeIdx)
 SceneGraph::SceneGraph(SceneGraph&& other)
 	: world(std::move(other.world)),
 	  nodes(std::move(other.nodes)),
-	  roots(std::move(other.roots))
+	  roots(std::move(other.roots)),
+	  transformSystem_(other.transformSystem_)
 {
 	other.world = flecs::world();
+	other.transformSystem_ = create_transform_system(other.world);
 	other.nodes.clear();
 	other.roots.clear();
 }
@@ -153,7 +207,9 @@ SceneGraph& SceneGraph::operator=(SceneGraph&& other)
 	world = std::move(other.world);	 // releases this graph's old world
 	nodes = std::move(other.nodes);
 	roots = std::move(other.roots);
+	transformSystem_ = other.transformSystem_;
 	other.world = flecs::world();
+	other.transformSystem_ = create_transform_system(other.world);
 	other.nodes.clear();
 	other.roots.clear();
 	return *this;
@@ -162,29 +218,30 @@ SceneGraph& SceneGraph::operator=(SceneGraph&& other)
 SceneNode& SceneGraph::push_node()
 {
 	SceneNode& node = nodes.emplace_back();
-	node.entity = world.entity();
+	node.entity =
+		world.entity().add<SceneNodeTag>().set<TransformComponent>({});
 	return node;
 }
 
 void SceneGraph::clear()
 {
-	for (auto& node : nodes) node.entity.destruct();
+	for (auto& node : nodes)
+		if (node.entity.is_alive()) node.entity.destruct();
 	nodes.clear();
 	roots.clear();
 }
 
-void SceneGraph::update_world_transforms()
+glm::mat4 SceneGraph::parent_world_transform(uint32_t nodeIdx)
 {
-	for (uint32_t root : roots) update_node(root, glm::mat4{1.0f});
+	if (nodeIdx >= nodes.size()) return glm::mat4{1.0f};
+	update_world_transforms();
+	auto parent = nodes[nodeIdx].entity.parent();
+	const auto* transform =
+		parent ? parent.try_get<TransformComponent>() : nullptr;
+	return transform ? transform->world : glm::mat4{1.0f};
 }
 
-void SceneGraph::update_node(uint32_t nodeIdx, const glm::mat4& parentWorld)
-{
-	auto& node = nodes[nodeIdx];
-	node.worldTransform = parentWorld * node.localTransform;
-	for (uint32_t child : node.children)
-		update_node(child, node.worldTransform);
-}
+void SceneGraph::update_world_transforms() { transformSystem_.run(); }
 
 void SceneGraph::collect_lights(LightEnvironment& env) const
 {
@@ -198,9 +255,9 @@ void SceneGraph::collect_lights(LightEnvironment& env) const
 		if (!lp) continue;
 		const LightComponent& l = *lp;
 
-		glm::vec3 position = glm::vec3(node.worldTransform[3]);
+		glm::vec3 position = glm::vec3(node.transform().world[3]);
 		// -Z axis, normalized so node scale never skews the direction.
-		glm::vec3 zAxis = glm::vec3(node.worldTransform[2]);
+		glm::vec3 zAxis = glm::vec3(node.transform().world[2]);
 		float zLen2 = glm::dot(zAxis, zAxis);
 		glm::vec3 direction = zLen2 > 1e-12f
 								  ? -zAxis * (1.0f / std::sqrt(zLen2))
